@@ -1,0 +1,51 @@
+# Three services: mysql (database), server (Express API), client (React/Vite)
+# Values like ${DB_PASSWORD} are read automatically from the .env file.
+services:
+  mysql:
+    image: mysql:8
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME}
+      MYSQL_USER: ${DB_USER}
+      MYSQL_PASSWORD: ${DB_PASSWORD}
+    ports:
+      # host port is configurable (MYSQL_HOST_PORT in .env) in case 3306 is already used
+      - "${MYSQL_HOST_PORT:-3306}:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql                              # named volume: data survives restarts
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/schema.sql  # runs once on first start
+    healthcheck:
+      # -h 127.0.0.1 uses TCP, so it only passes once MySQL has finished initialising
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  server:
+    build: ./server
+    ports:
+      # host port is configurable (SERVER_HOST_PORT in .env); macOS AirPlay often uses 5000
+      - "${SERVER_HOST_PORT:-5000}:5000"
+    environment:
+      DB_HOST: mysql          # service name, not localhost
+      DB_USER: ${DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD}
+      DB_NAME: ${DB_NAME}
+      JWT_SECRET: ${JWT_SECRET}
+      PORT: 5000
+    depends_on:
+      mysql:
+        condition: service_healthy   # wait until MySQL is ready
+
+  client:
+    build: ./client
+    ports:
+      - "5173:5173"
+    environment:
+      # The browser (not the container) calls the API, so this is localhost:5000
+      VITE_API_URL: http://localhost:${SERVER_HOST_PORT:-5000}
+    depends_on:
+      - server
+
+volumes:
+  mysql_data:
